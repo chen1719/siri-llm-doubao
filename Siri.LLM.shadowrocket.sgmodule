@@ -1,0 +1,18 @@
+#!name=Siri 大模型（豆包版）
+#!desc=把 Siri 的通用问答和画图改成用你自己的大模型，写作工具和视觉智能也一并接管，每一项都能单独开关。支持 Grok / Claude / ChatGPT / Gemini / DeepSeek、OpenAI 兼容中转和豆包（面板点手机登录，Safari 登录豆包网页版自动捕获，历史落豆包 App），设置面板里还能添加自己的服务商。密钥和模型名在设置面板里填写：iOS 设置 > 千问 > 反馈与申诉。
+#!author=baby
+#!system=ios
+#!category=AI
+#!version=1.8.0
+#!date=2026-12-17 16:39:16
+#!icon=https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png
+
+[Script]
+SiriLLM.request = type=http-request,pattern=^https:\/\/prod-yabuli\.qianwen\.com\/v1\/sessions\/(?:[\w-]+\/)?responses(?:\?.*)?$,script-path=https://cdn.jsdelivr.net/gh/chen1719/siri-llm-doubao@main/dist/SiriLLM.request.js?v=1.8.0,requires-body=true,max-size=4194304,timeout=120,engine=webview
+SiriLLM.account = type=http-request,pattern=^https:\/\/oauth2-open\.qianwen\.com\/gateway\/oauth2\/me(?:\?.*)?$,script-path=https://cdn.jsdelivr.net/gh/chen1719/siri-llm-doubao@main/dist/SiriLLM.account.js?v=1.8.0,timeout=30,engine=webview
+SiriLLM.image = type=http-request,pattern=^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/[0-9a-f]+\.(?:png|jpg|webp)(?:\?.*)?$,script-path=https://cdn.jsdelivr.net/gh/chen1719/siri-llm-doubao@main/dist/SiriLLM.image.js?v=1.8.0,binary-body-mode=1,timeout=30,engine=webview
+SiriLLM.web = type=http-request,pattern=^https:\/\/oauth2-open\.qianwen\.com(?:\/gateway\/oauth\/banned(?:\?.*)?|\/siri-llm\/.*)$,script-path=https://cdn.jsdelivr.net/gh/chen1719/siri-llm-doubao@main/dist/SiriLLM.web.js?v=1.8.0,requires-body=true,max-size=262144,timeout=70,engine=webview
+SiriLLM.capture = type=http-request,pattern=^https:\/\/www\.doubao\.com\/.*$,script-path=https://cdn.jsdelivr.net/gh/chen1719/siri-llm-doubao@main/dist/SiriLLM.capture.js?v=1.8.0,timeout=10,engine=webview
+
+[MITM]
+hostname = %APPEND% prod-yabuli.qianwen.com, oauth2-open.qianwen.com, yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com, www.doubao.com
