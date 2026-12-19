@@ -24,6 +24,17 @@ test("buildImageRequest：地址、认证头、请求体（附带各家要求的
 	assert.ok(!("Authorization" in buildImageRequest({ baseURL: "https://a.com/v1", key: "", model: "m", extra: {} }, "p").headers));
 });
 
+test("buildImageRequest：填了完整对话地址时，画图和改图都从接口前缀拼路径", () => {
+	const relay = "https://relay.example.com/api/v1";
+	for (const path of ["/chat/completions", "/responses/", "/messages"]) {
+		assert.equal(buildImageRequest(imageCfg(relay + path), "p").url, `${relay}/images/generations`, path);
+	}
+	const photo = { mime: "image/jpeg", data: "QUJD" };
+	for (const root of ["https://api.openai.com/v1", "https://api.x.ai/v1"]) {
+		assert.equal(buildImageRequest(imageCfg(`${root}/chat/completions`), "p", [photo]).url, `${root}/images/edits`);
+	}
+});
+
 test("buildImageRequest：Google 的地址走 Gemini 原生的 :generateContent，密钥放 x-goog-api-key，只要图片", () => {
 	const req = buildImageRequest(geminiCfg(), "a baby penguin");
 	assert.equal(req.url, `${GOOGLE}/v1beta/models/gemini-nano-banana-3:generateContent`);
@@ -298,6 +309,27 @@ test("sourceImages：只取最近一条带照片的消息且上限 4 张", () =>
 		["DATA1", "DATA2", "DATA3", "DATA4"],
 	);
 	assert.deepEqual(sourceImages([{ role: "user", parts: [{ type: "text", text: "没图" }] }]), []);
+
+	// 本地生成图引用（image_ref）：按 id 从本地存储读回；已被淘汰的引用跳过并继续往前找
+	surge.reset();
+	const published = publishImage(fakeJpeg(320, 240));
+	assert.match(published.id, /^[0-9a-f]{32}$/);
+	assert.equal(published.mime, "image/jpeg");
+	const withRef = [
+		{ role: "user", parts: [img(0), { type: "text", text: "旧图" }] },
+		{ role: "assistant", parts: [{ type: "text", text: "画好了" }, { type: "image_ref", id: published.id, mime: published.mime }] },
+		{ role: "user", parts: [{ type: "text", text: "给刚才画的图加墨镜" }] },
+	];
+	const resolved = sourceImages(withRef);
+	assert.equal(resolved.length, 1);
+	assert.equal(resolved[0].mime, "image/jpeg");
+	assert.ok(resolved[0].data.length > 0);
+
+	const evicted = [
+		{ role: "user", parts: [img(9), { type: "text", text: "原始照" }] },
+		{ role: "assistant", parts: [{ type: "text", text: "过期图" }, { type: "image_ref", id: "00000000000000000000000000000000", mime: "image/jpeg" }] },
+	];
+	assert.deepEqual(sourceImages(evicted), [{ mime: "image/jpeg", data: "DATA9" }]);
 });
 
 test("buildImageRequest（改图）：Gemini 带 inlineData，OpenAI / Grok 走 JSON 版 /images/edits，普通中转直接报错", () => {
@@ -311,6 +343,8 @@ test("buildImageRequest（改图）：Gemini 带 inlineData，OpenAI / Grok 走 
 		contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/jpeg", data: "QUJD" } }, { inlineData: { mimeType: "image/png", data: "REVG" } }, { text: "change background to beach" }] }],
 		generationConfig: { responseModalities: ["IMAGE"] },
 	});
+	const gemFast = buildImageRequest({ ...geminiCfg(), extra: { thinkingConfig: { thinkingLevel: "MINIMAL" } } }, "add sunglasses", [photo1]);
+	assert.deepEqual(JSON.parse(gemFast.body).generationConfig, { responseModalities: ["IMAGE"], thinkingConfig: { thinkingLevel: "MINIMAL" } });
 
 	const oai = buildImageRequest({ baseURL: "https://api.openai.com/v1", key: "sk-o", model: "gpt-image-2.6-flare", extra: { output_format: "jpeg" } }, "add sunglasses", [photo1]);
 	assert.equal(oai.url, "https://api.openai.com/v1/images/edits");

@@ -1,9 +1,10 @@
 import { secondsLeft } from "./budget.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
-import { resolveConfig } from "./config.mjs";
+import { defaultSystemPrompt, resolveConfig } from "./config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
 import { IMAGE_TOOL, canEditImages, generateImage, publishImage, sourceImages } from "./image.mjs";
+import { imageTasks, isImageQuery, pendingText, runImageTask } from "./image-tasks.mjs";
 import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
 import { Storage } from "./deps.mjs";
 import { addMemory, buildMemoryPrompt, forgetMemory, loadMemory, looksSecret, parseMemoryCommand, saveMemory } from "./memory.mjs";
@@ -68,20 +69,19 @@ function readRequest(raw, headers) {
 
 /**
  * 请求模型。上游不接受工具时一级一级去掉再试：画图和联网都带着的话，先只去掉联网工具（画图照旧），还不行再全去掉（这时只能聊天，不能画图、不能联网搜索）。
- * @param {object} cfg resolveConfig 的成功结果（有 serverTools 的话一并带上）
+ * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} input 内部消息
- * @param {object[]|undefined} tools 可以让模型调用的工具
+ * @param {{tools?:object[],serverTools?:object[],system?:string}} options 工具与可选系统提示词覆盖
  * @param {() => number} left 还剩多少秒
  * @returns {Promise<{text:string,toolCalls:object[],annotations?:object[]}>} 模型的回答
  */
-async function askModel(cfg, input, tools, left, system) {
-	const { serverTools } = cfg;
+async function askModel(cfg, input, { tools, serverTools, system }, left) {
 	const steps = [{ tools, serverTools }];
 	if (tools && serverTools) steps.push({ tools });
 	if (tools || serverTools) steps.push({});
 	for (const [index, step] of steps.entries()) {
 		try {
-			return await callModel(cfg, input, { ...step, timeout: left(), ...(system && { system }) });
+			return await callModel(cfg, input, { ...step, ...(system !== undefined && { system }), timeout: left() });
 		} catch (error) {
 			if (index === steps.length - 1 || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
 			log.warn(steps[index + 1].tools ? "上游不接受联网搜索工具，这次不联网（画图照常）" : "模型或中转不支持工具调用，改用普通对话（不能画图，也不能联网搜索）");
@@ -105,11 +105,18 @@ async function drawImage(cfg, messages, call, replyText, left) {
 	if (!prompt) return fail("模型没有给出画图的描述。");
 	if (left() < MIN_SECONDS) return fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
 	const hasLatestPhoto = Boolean(messages.at(-1)?.parts.some(part => part.type === "image"));
-	const useInput = call.arguments?.use_input_images === true || (call.arguments?.use_input_images !== false && hasLatestPhoto && canEditImages(cfg.image));
-	const images = useInput ? sourceImages(messages) : [];
+	const hasPrevGenerated = Boolean(messages.at(-2)?.role === "assistant" && messages.at(-2)?.parts.some(part => part.type === "image_ref"));
+	const useInput = call.arguments?.use_input_images === true || (call.arguments?.use_input_images !== false && (hasLatestPhoto || hasPrevGenerated) && canEditImages(cfg.image));
+	let images = useInput ? sourceImages(messages) : [];
 	if (images.length) log.info(`改图：附带原图 ${images.length} 张`);
 	try {
-		const bytes = await generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy, images });
+		// 发出请求后即释放本地引用，避免旧图 base64 与新图解码/落盘重叠占满代理扩展内存
+		const pending = cfg.image.protocol
+			? runImageTask(cfg.image, { prompt, timeout: left(), policy: cfg.policy, images })
+			: generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy, images });
+		images = null;
+		const bytes = await pending;
+		if (!bytes) return { ok: true, kind: "text", text: pendingText };
 		return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes), prompt } };
 	} catch (error) {
 		return fail(reasonOf(error));
@@ -135,7 +142,7 @@ async function compose(cfg, messages, started) {
 }
 
 /**
- * 处理视觉智能（相机识图）：用户消息里只有一张照片。模型不能识图时直接说明、不去问模型；能识图就用视觉智能提示词，不带任何工具。
+ * 处理视觉智能（相机识图）：用户消息里只有一张照片。模型不能识图时直接说明、不去问模型；能识图就用视觉智能提示词，开启联网搜索时附带来源卡片（不画图）。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
@@ -143,8 +150,9 @@ async function compose(cfg, messages, started) {
  */
 async function see(cfg, messages, started) {
 	if (!cfg.vision) return { ok: false, kind: "text", text: noVisionText(cfg), error: "当前模型不支持识图" };
+	const left = () => secondsLeft(started, cfg.timeout);
 	try {
-		const reply = await callModel(cfg, messages, { system: cfg.visionPrompt, timeout: secondsLeft(started, cfg.timeout), ephemeral: true });
+		const reply = await askModel(cfg, messages, { serverTools: cfg.serverTools, system: cfg.visionPrompt }, left);
 		const text = reply.text.trim();
 		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
@@ -152,8 +160,20 @@ async function see(cfg, messages, started) {
 	}
 }
 
+/** 服务端联网工具与画图工具不能同请求共存时，由模型自主触发联网搜索的轻量路由工具 */
+const SEARCH_TOOL = {
+	name: "search_web",
+	description: "上网搜索最新或实时信息。当用户询问新闻、天气、日期事件、价格、汇率、赛事、近期动态，或任何超出你知识范围、需要联网核实的实时事实时调用，不要靠猜测回答。",
+	parameters: {
+		type: "object",
+		properties: { query: { type: "string", description: "用于联网搜索的关键词" } },
+		required: ["query"],
+	},
+};
+const PROMPT_SEARCH = "用户询问最新新闻、天气、价格、汇率、赛事等实时信息或不确定的事实时，调用 search_web 工具上网搜索。";
+
 /**
- * 处理一次问话：先问模型，如果模型要画图再去画。
+ * 处理一次问话：先问模型，如果模型要画图再去画；当联网与画图不能同请求共存时，由模型在首轮自主选择调用 generate_image 或 search_web，不做硬编码词表校验。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
@@ -201,22 +221,49 @@ function memoryCommand(cfg, messages) {
 }
 
 async function converse(cfg, messages, started) {
+	if (cfg.image?.protocol && isImageQuery(userText(messages))) {
+		const latest = imageTasks(cfg.image)[0];
+		if (!latest) return { ok: true, kind: "text", text: "当前服务没有可取回的绘图任务。" };
+		try {
+			const bytes = await runImageTask(cfg.image, { id: latest.id, timeout: cfg.timeout, policy: cfg.policy });
+			if (!bytes) return { ok: true, kind: "text", text: pendingText };
+			return { ok: true, kind: "image", text: "这是刚才的图片。", image: { ...publishImage(bytes), prompt: "取回图片" } };
+		} catch (error) {
+			return failure(cfg, reasonOf(error));
+		}
+	}
 	const left = () => secondsLeft(started, cfg.timeout);
 	const input = cfg.vision ? messages : stripImages(messages);
 	const fail = reason => failure(cfg, reason);
 	const remembered = memoryCommand(cfg, messages);
 	if (remembered) return remembered;
+	const canDraw = cfg.image?.ok === true;
+	const split = Boolean(cfg.toolsExclusive && canDraw && cfg.serverTools);
+	const isDefaultDrawPrompt = cfg.system === defaultSystemPrompt(true);
+	const tools = canDraw ? (split ? [IMAGE_TOOL, SEARCH_TOOL] : [IMAGE_TOOL]) : undefined;
+	const serverTools = split ? undefined : cfg.serverTools;
+	const system = split && isDefaultDrawPrompt ? `${cfg.system}\n${PROMPT_SEARCH}` : undefined;
 
 	// 本地账本只注入非豆包供应商；豆包靠原生记忆，避免双份冲突
 	const memoryPrompt = cfg.localMemory && cfg.provider !== "doubao" ? buildMemoryPrompt(loadMemory(memoryStorage), userText(messages)) : "";
 	let reply;
 	try {
-		reply = await askModel(cfg, input, cfg.image?.ok ? [IMAGE_TOOL] : undefined, left, memoryPrompt ? `${cfg.system}\n\n${memoryPrompt}` : undefined);
+		const systemWithMemory = memoryPrompt ? `${system ?? cfg.system}\n\n${memoryPrompt}` : system;
+		reply = await askModel(cfg, input, { tools, serverTools, system: systemWithMemory }, left);
 	} catch (error) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
-	const call = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
-	if (call) return drawImage(cfg, messages, call, reply.text, left);
+	const drawCall = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
+	if (drawCall) return drawImage(cfg, messages, drawCall, reply.text, left);
+	if (split && reply.toolCalls.some(item => item.name === SEARCH_TOOL.name)) {
+		if (left() < MIN_SECONDS) return reply.text.trim() ? { ok: true, kind: "text", text: reply.text.trim() } : fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
+		log.info("联网意图：本次改用服务端联网搜索");
+		try {
+			reply = await askModel(cfg, input, { serverTools: cfg.serverTools, system: isDefaultDrawPrompt ? defaultSystemPrompt(false) : undefined }, left);
+		} catch (error) {
+			return failure(cfg, reasonOf(error), imageHint(error));
+		}
+	}
 	const text = reply.text.trim();
 	return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : fail("模型没有返回内容。");
 }
@@ -288,9 +335,11 @@ export async function run() {
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 
 		if (outcome.ok) {
-			// 模型看不见照片就不存：存了也用不上，还占着本地存储
+			// 模型看不见照片就不存：存了也用不上，还占着本地存储；生成图只存本地引用，供追问连续改图使用
 			const talk = cfg.vision ? messages : stripImages(messages, IMAGE_GONE);
-			rememberConversation(session.id, [...talk, { role: "assistant", parts: [{ type: "text", text: outcome.text }] }]);
+			const assistantParts = [{ type: "text", text: outcome.text }];
+			if (outcome.kind === "image" && outcome.image?.id) assistantParts.push({ type: "image_ref", id: outcome.image.id, mime: outcome.image.mime });
+			rememberConversation(session.id, [...talk, { role: "assistant", parts: assistantParts }]);
 		}
 
 		const continueUrl = cfg.site || FALLBACK_SITE;

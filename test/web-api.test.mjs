@@ -61,7 +61,9 @@ test("state：服务商清单包含每家的默认模型、能不能画图、能
 		["grok", "claude", "openai", "gemini", "deepseek", "doubao", "relay"],
 	);
 	const by = id => providers.find(item => item.id === id);
-	assert.deepEqual(by("grok"), { id: "grok", label: "Grok", arg: "Grok", model: "grok-4.7", relay: false, cookieAuth: false, balance: false, image: { model: "grok-imagine-image-2.0" } });
+	assert.deepEqual(by("grok"), { id: "grok", label: "Grok", arg: "Grok", format: "responses", model: "grok-4.7", relay: false, cookieAuth: false, balance: false, image: { model: "grok-imagine-image-2.0" } });
+	assert.equal(by("openai").format, "responses");
+	assert.equal(by("gemini").format, "gemini");
 	assert.equal(by("deepseek").balance, true);
 	assert.equal(by("deepseek").image, null);
 	assert.equal(by("claude").image, null);
@@ -339,6 +341,15 @@ test("models：给绘图列模型时用绘图服务商的地址和密钥（OpenA
 
 	assert.deepEqual(await api("models", { target: "image" }), { ok: false, error: "还没有选绘图的服务商。" });
 	assert.deepEqual(await api("models", { target: "image", values: { ImageProvider: "openai" } }), { ok: false, error: "ChatGPT 的密钥没填，画图要用它。" });
+
+	surge.route = url => url.replace("https://generativelanguage.googleapis.com", up.url);
+	t.after(() => {
+		surge.route = url => url;
+	});
+	const gem = await api("models", { target: "image", values: { ImageProvider: "gemini", GeminiKey: "AIza-img" } });
+	assert.deepEqual(gem.models, ["img-1", "img-2"]);
+	assert.equal(up.requests.at(-1).url, "/v1beta/models?pageSize=1000");
+	assert.equal(up.requests.at(-1).headers["x-goog-api-key"], "AIza-img");
 });
 
 test("models：上游报错时返回原因；策略来自草稿", async t => {
@@ -542,7 +553,7 @@ test("save：保存开关后立刻生效（面板里关掉的，请求脚本就�
 	assert.equal(view.features.find(item => item.id === "account").enabled, true, "删掉保存项后又用模块参数（默认打开）");
 });
 
-test("联网搜索开关：state 里默认是 0（没填、填空、填别的都当关着）；面板里存成 1 后，DeepSeek 的配置带上联网工具并不画图；删掉保存项又回到模块参数", async () => {
+test("联网搜索开关：state 里默认是 0（没填、填空、填别的都当关着）；面板里存成 1 后，DeepSeek 带上联网工具并保留画图按意图切换；删掉保存项又回到模块参数", async () => {
 	for (const value of [undefined, "", "true"]) {
 		fresh({ Provider: "deepseek", DeepSeekKey: "sk-ds", ImageProvider: "grok", GrokKey: "g", ...(value !== undefined && { WebSearch: value }) });
 		assert.equal((await api("state")).values.WebSearch, "0", `WebSearch=${value}`);
@@ -554,8 +565,9 @@ test("联网搜索开关：state 里默认是 0（没填、填空、填别的都
 	assert.equal(view.values.WebSearch, "1");
 	const cfg = resolveConfig(loadArgs());
 	assert.equal(cfg.serverTools.length, 2);
-	assert.equal(cfg.image, null);
-	assert.equal(view.config.image.ok, true, "面板上的绘图配置不受影响，只是联网时不用");
+	assert.equal(cfg.image.ok, true);
+	assert.equal(cfg.toolsExclusive, true);
+	assert.equal(view.config.image.ok, true, "面板上的绘图配置保留，对话时与联网按意图自动切换");
 	await rejects(api("save", { set: { WebSearch: "maybe" } }), 400, /开关只能填 1/);
 	view = await api("save", { remove: ["WebSearch"] });
 	assert.equal(view.values.WebSearch, "0");

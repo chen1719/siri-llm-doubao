@@ -41,7 +41,8 @@ src/web-style.mjs    设置面板的样式（高斯模糊 / 简约两套主题�
 src/web-icon.mjs     设置面板的应用图标（浅色 / 深色两张，data URI）
 src/settings.mjs     面板里保存的设置，和模块参数合并
 src/settings-rules.mjs  面板提交的值的校验规则（每个模块参数一条）
-src/models.mjs       向服务商要模型列表
+src/models.mjs       向服务商要模型列表（并提取接口返回的思考能力元数据）
+src/thinking.mjs     各主流对话与绘图模型的官方思考档位清单、API 能力解析与按协议映射请求体（未知模型在面板里切换为手填输入框）
 src/test-model.mjs   测试模型（Surge 面板和设置面板共用）
 src/now.mjs          「当前时间」说明
 src/compose.mjs      创作（写作工具里的「撰写」）：内置提示词、输出格式、把回答拆成正文和三条建议
@@ -52,8 +53,9 @@ src/config.mjs       参数解析与校验
 src/providers.mjs    服务商表（想再兼容一家，在这里加一行；`textOnly` 标出不能识图的型号，`body` 是对话请求里固定带的参数）
 src/custom.mjs       自定义服务商：设置项的名字、接口格式和模板、请求头 / 请求体参数的校验、整理成配置
 src/urls.mjs         服务商地址的整理（自动补 /v1、Azure 的资源地址和 api-version、认 Google 的地址）
-src/llm.mjs          构造请求、解析 OpenAI / Claude 两种格式的返回（含工具调用）、请求被对方断开、上游回 503 时重发一次（fetchWithRetry）
+src/llm.mjs          构造请求、解析 OpenAI（对话、Responses）/ Claude / Gemini 原生四种格式的返回（含工具调用和网址引用）、请求被对方断开、上游回 503 时重发一次（fetchWithRetry）
 src/image.mjs        画图工具、画图接口（Google 地址走 Gemini 原生 :generateContent，其余是 /images/generations）、把图片存到本地；生成加下载共用一份时间额度
+src/image-tasks.mjs  可选的异步绘图（目前是 Sub2API）：提交一次、限时轮询、按服务商和地址保存最近 5 条任务、取回结果；不保存密钥、提示词和签名链接
 src/balance.mjs      余额查询（带缓存）
 src/siri.mjs         Siri（千问协议）的请求解析与响应事件生成（文字、画图）
 src/state.mjs        请求结果和请求记录、余额缓存、本地图片的持久化
@@ -65,8 +67,13 @@ src/platform.mjs     当前是哪个代理工具，及报错里对应的说法
 src/forward.mjs      Quantumult X 的「原样放行」：脚本重发原请求
 src/constants.mjs    要拦截的主机名与 pattern
 src/arguments.mjs    模块参数表（各工具的配置文件由它生成）
-src/module.mjs       生成四个配置：.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X，给远程重写用，不带段头）、.stoverride（Stash）
-src/deps.mjs         统一从 util 取用工具；补上 Loon / Stash 删存储、Quantumult X 取二进制
+src/module.mjs       生成五个配置：.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X，给远程重写用，不带段头）、.stoverride（Stash）、.shadowrocket.sgmodule（Shadowrocket，没有 [Panel] 和参数，脚本用 WebView 引擎）
+src/deps.mjs         统一从 util 取用工具；补上 Loon / Stash / Shadowrocket 删存储、Quantumult X 取二进制
+src/request.entry.mjs  esbuild 入口：打包成 dist/SiriLLM.request.js（对话脚本）
+src/account.entry.mjs  esbuild 入口：打包成 dist/SiriLLM.account.js（账号信息脚本）
+src/image.entry.mjs    esbuild 入口：打包成 dist/SiriLLM.image.js（本地图片脚本）
+src/panel.entry.mjs    esbuild 入口：打包成 dist/SiriLLM.panel.js（Surge 面板脚本）
+src/web.entry.mjs      esbuild 入口：打包成 dist/SiriLLM.web.js（设置面板脚本）
 dev/panel-server.mjs 在电脑上预览设置面板（npm run dev）
 test/fake-dom.mjs、test/panel-harness.mjs  在 Node 里运行设置面板网页端程序的假浏览器和测试台
 test/glass-env.mjs   主题脚本的假浏览器（假 localStorage、matchMedia、theme-color 标签、滚动事件）和假的 siriGlass
@@ -86,7 +93,14 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 追问：Siri 接着问时发往 `/v1/sessions/<会话号>/responses`（抓包确认），请求里只有新的一句话和 `previous_choice_id`；这个地址不拦的话，请求会原样发给千问，千问返回 `session not exist or expired`，Siri 显示「无法从千问获得回答」。前文存在 `SiriLLMSessions`（`src/session.mjs`），整块读写，所以有条数、字数、段数和时间的上限。照片跟着存：视觉智能的追问请求里没有照片（抓包确认），不存的话模型只看到一句说明，会答「没收到图片」。各段对话的照片合计不超过 `KEEP_PHOTO_CHARS`（240 万个 base64 字符，给 Surge 单个存储值 4MB 的上限留足余量），超出的从最早的开始换成一句说明；整块写不进去时去掉照片再存一次；模型不能识图时不存。追问的响应沿用地址里的会话号，开头不发 `session.created`：这一点是照首次回答推的，没抓到千问对追问的真实响应，只有 @Rabbit-Spec 在 iOS 和 Mac 上测试过这种写法。要对照，在设置里关掉「Siri 对话」接管，让千问真的答一次首问和一次追问，抓下来看。
 - 断流重发：连接被复用时，如果对方已经把它关掉，会报 `EOF`、`Connection reset by peer` 之类的错，原样重发一次通常就通（`src/llm.mjs` 的 `fetchWithRetry`，对话、画图、下载都走它）。只认这类错误：超时、DNS、证书不重发；剩下的时间不到 10 秒也不重发。不加 `Connection: close`，HTTP/2 不允许这个头。
 - 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
+- 联网搜索：由 `resolveServerTools`（`src/providers.mjs`）统一按服务商/接口格式决定服务端搜索工具与互斥策略——`deepseek-flash` 带 `DEEPSEEK_WEB_TOOLS`（互斥）、`responses`（含内置 OpenAI / Grok）带 `RESPONSES_WEB_TOOLS`（可与画图共存）、`gemini`（内置 Gemini 原生 `:generateContent`）带 `GEMINI_WEB_TOOLS`（互斥）、`anthropic` 带 `ANTHROPIC_WEB_TOOLS`（Claude 可与画图共存；Gemini 经兼容中转映射 Google Search 时互斥）。`extractAnnotations`（`src/llm.mjs`）统一解析各家引用（含 Gemini `groundingMetadata.groundingChunks`、xAI 顶层 `citations` 与 Anthropic `web_search_tool_result`），`createSiriResponse` 在 `text.value.done` 和 `content[].done` 之间补发 `text.annotations[].added`。`see`（视觉智能）与 `testModel` 均复用 `serverTools`，方便相机识图联网并出来源卡片。
+- 联网和画图互斥策略：DeepSeek 官方页的错误表写着 `other tools cannot be used together with deepseek_web_search, …`，Gemini 原生及经兼容中转走 Google Search grounding 时同样不能在同一次请求里混发客户端工具，因此这类 `exclusive: true` 场景在 `resolveConfig` 里保留 `image` 并标记 `toolsExclusive: true`，由 `converse` 在首轮同时把 `generate_image` 与轻量的 `search_web`（`SEARCH_TOOL`）两个客户端工具交给模型自主判断，不做硬编码词表校验：调用 `generate_image` 直接画图/改图，调用 `search_web` 再改发服务端联网搜索并返回来源卡片，普通问答首轮直接返回；Responses 格式与 Claude 模型下两者仍同请求共存。DeepSeek 的情况更细：[@TFOjojo](https://github.com/TFOjojo) 用真实密钥试过，关闭思考时联网工具加一个客户端函数工具回 400（`client tools can only be used together with deepseek_web_search in thinking mode`），开思考回 200。预设一直带 `thinking: disabled`（`src/providers.mjs`），没有改成开思考：官方文档写开思考后联网变成「深度思考搜索」（回答前最多约 20 次工具调用），而且请求带 `tools` 时要把之前每一轮的 `reasoning_content` 传回去，否则回 400；模块的对话历史里没有存这个字段，第二轮预计 400，没有验证。要同请求混用，需先存 `reasoning_content`，再用真实密钥核对第二轮。
+- 工具被拒时一级一级退：`askModel`（`src/main.mjs`）按「联网 + 画图 → 只留画图 → 都不带」重试，所以联网工具被拒不会连带关掉画图。`toolsRejected` 也认 `web search`：Claude 的文档写明，管理员关了联网搜索时，带这个工具的请求回 400 `invalid_request_error`，说明里只有 web search is not enabled，没有「tool」。
+- 画图的默认参数：`gpt-image*` 在非 Google 地址默认带 `output_format: jpeg`。官方 OpenAI 的预设自带；中转和自定义服务商是默认值，记在 `image.optionalExtra`（`imageExtra`，`src/config.mjs`），`generateImage` 遇到 400 / 422 时去掉它重试一次，没有这个默认值时能用的中转照旧能用。
+- 改图与连续改图：`generate_image` 多一个可选参数 `use_input_images`（不进 `required`，不会传的模型也能用）。原图取自对话里最近一条带照片或已生成图片引用（`image_ref`）的消息，最多 4 张（`sourceImages`）；画图成功后会在 assistant 会话记录里附带轻量的 `{ type: "image_ref", id, mime }`（指向本地 `SiriLLMImage_<id>`，不重复占 `SiriLLMSessions` 配额，发给对话模型前会被过滤掉），追问改图时按 id 读回原图，已被淘汰的引用自动跳过。与 `ImageEditURL` 匹配的中转或自定义绘图地址使用 OpenAI JSON 改图。默认只有 Gemini（`inlineData`）、ChatGPT 和 Grok（JSON 版 `/images/edits`；xAI 单图用 `image`，多图用 `images`）的官方地址能改图（`canEditImages`，要和 `buildImageRequest` 的分支一起改）。别的地址：模型明确要改图（`use_input_images: true`）时报错；只是消息里带着照片、模型没传这个参数时照旧按文字画图，免得以前能画的中转变成失败。`buildImageRequest` 要放在 `requestImage` 的 `try` 外面，否则「不支持改图」会被包成「连不上画图服务」；`optionalExtra` 的重试也要带上 `images`。OpenAI 和 xAI 的写法对照官方接口文档（OpenAI 规范里 `/images/edits` 的 `application/json` 变体、xAI 的图片编辑文档），用本地假上游测过，没用真实密钥试过；Gemini 由 PR 作者用真实密钥试过。
 - Quantumult X 的请求超时：官方 `sample.conf` 写明 `$task.fetch` 默认 10 秒超时，文档没有给调大的办法。util 的 `fetch` 把 `Timeout` 换算成毫秒放进请求对象的 `timeout` 字段，并另设定时器兜底；QX 认不认这个字段没验证过，所以 `Timeout` 在 QX 上只确定能缩短。下载图片的二进制请求（`src/deps.mjs`）不带这个字段。要验证：QX 里用一个答得超过 10 秒的模型，`Timeout` 设 60，看是不是 10 秒左右断开，断开时报「连不上模型服务」。
+- Shadowrocket：没有官方的模块文档。WebView 引擎来自官方更新日志（2.2.78「添加 WebView 脚本引擎支持」），写法参照 [@lijedi](https://github.com/lijedi) 在真机上跑通的手动配置（http-request、WebView 引擎、读请求体）；紧凑写法和 `requires-body=true` 来自 [@leozvc](https://github.com/leozvc) 的提交，没有对照官方文档。画图要脚本提前返回二进制响应，官方更新日志里这项修复在 2.2.83 测试版。util 在小火箭上删不掉存储（`removeItem` 返回 `false`），所以 `src/deps.mjs` 写空串；`policy` 由 util 写成 `X-Surge-Proxy` 请求头，没有去掉，小火箭认不认没查到。[@find-deer-by-dust](https://github.com/find-deer-by-dust) 在 2.2.93、iOS 27.3 上实测过对话、写作工具、视觉智能、账号名和画图（见[使用说明](USAGE.md)的已知限制）；更新模块后不再接管时，重新创建 HTTPS 解密证书即可恢复。要验证：设一次 `Policy`。
+- README 致谢的头像墙（`README.md` 和 `README.en.md` 各一份，顺序和各自的致谢列表一致）：写法和 openclaw 的贡献者墙一样，是没有样式的 `<a><img></a>`，圆角是 GitHub 渲染出来的。不用 contrib.rocks 这类按提交记录取人的图：贡献者的改动是我们收下后整份提交的，仓库的贡献者名单里只有提交的人。加一个人：两份都复制一条，换掉登录名；头像地址里的编号取自 `https://api.github.com/users/<登录名>` 返回的 `id`；`s=96` 给高分屏用，显示宽度仍是 48。
 
 ## 自己托管脚本
 

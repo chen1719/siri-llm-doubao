@@ -4,8 +4,8 @@ author: 'baby'
 homepage: 'https://github.com/SirilLM/siri-llm'
 icon: 'https://raw.githubusercontent.com/SirilLM/siri-llm/main/icons/siri-llm.png'
 category: 'AI'
-date: '2026-12-17'
-version: '1.8.0'
+date: '2026-12-19'
+version: '1.9.0'
 arguments-version: 1
 arguments:
   Provider:
@@ -97,10 +97,14 @@ arguments:
         label: 'OpenAI Responses 格式（/responses，支持 GPT 联网）'
       - value: 'anthropic'
         label: 'Claude 格式（/messages，支持 Claude/Gemini 联网）'
+  ThinkingLevel:
+    type: input
+    title: '[对话] 思考强度'
+    description: '留空按内置自动策略；支持模型对应的档位（如 minimal / low / medium / high / xhigh / max / none / off）或自定义值。'
   WebSearch:
     type: switch
     title: '[联网] 联网搜索'
-    description: '开启：先上网搜索再回答并附来源卡片；关闭：不联网'
+    description: '开启：Siri 对话和视觉智能先上网搜索再回答并附来源卡片；关闭：不联网'
     default: false
   DoubaoModel:
     type: select
@@ -131,10 +135,18 @@ arguments:
     type: input
     title: '[画图] 用哪一家画图'
     description: 'grok；openai；gemini；relay: 用上面中转的地址和密钥；留空表示不画图。密钥用上面对应那一家的。对话模型需要支持工具调用。'
+  ImageEditURL:
+    type: input
+    title: '[画图] 允许接收参考图的中转地址'
+    description: '留空只自动识别官方接口。与绘图地址一致时，按 OpenAI JSON 格式发送参考图到 /images/edits。'
   ImageModel:
     type: input
     title: '[画图] 模型名称'
     description: '留空用默认。用 relay 画图时必填。'
+  ImageThinkingLevel:
+    type: input
+    title: '[画图] 思考强度'
+    description: '留空按内置自动策略（Nano Banana 默认 minimal）；支持模型对应档位或自定义值。'
   SystemPrompt:
     type: input
     title: '[通用] 系统提示词'
@@ -165,6 +177,28 @@ arguments:
     title: '[设置页] 账号名处显示的文字'
     description: '可以用：{provider} 服务商、{model} 模型名、{balance} 余额。用「 · 」隔开成几段，哪一段的内容是空的，这一段就不显示。目前只有 DeepSeek 能查余额。'
     default: '{model} · {balance}'
+  ImageProtocol:
+    type: select
+    title: '[画图] 中转绘图协议'
+    default: 'sync'
+    options:
+      - value: 'sync'
+        label: '同步'
+      - value: 'sub2api'
+        label: 'Sub2API 异步任务'
+  ImageWait:
+    type: select
+    title: '[画图] 异步轮询秒数'
+    default: '20'
+    options:
+      - value: '20'
+        label: '20 秒'
+      - value: '0'
+        label: '只提交，稍后手动取回'
+      - value: '10'
+        label: '10 秒'
+      - value: '40'
+        label: '40 秒'
   EnableChat:
     type: switch
     title: '[接管] Siri 对话'
@@ -216,12 +250,12 @@ http:
       require-body: true
       max-size: 4194304
       timeout: 120
-      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageEditURL":${args.ImageEditURL|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ImageProtocol":${args.ImageProtocol|json},"ImageWait":${args.ImageWait|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
     - match: '^https:\/\/oauth2-open\.qianwen\.com\/gateway\/oauth2\/me(?:\?.*)?$'
       name: SiriLLM.account
       type: request
       timeout: 30
-      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageEditURL":${args.ImageEditURL|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ImageProtocol":${args.ImageProtocol|json},"ImageWait":${args.ImageWait|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
     - match: '^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/[0-9a-f]+\.(?:png|jpg|webp)(?:\?.*)?$'
       name: SiriLLM.image
       type: request
@@ -234,7 +268,7 @@ http:
       require-body: true
       max-size: 262144
       timeout: 70
-      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+      argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageEditURL":${args.ImageEditURL|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ImageProtocol":${args.ImageProtocol|json},"ImageWait":${args.ImageWait|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
     - match: '^https:\/\/www\.doubao\.com\/.*$'
       name: SiriLLM.capture
       type: request
@@ -249,7 +283,7 @@ tiles:
     icon: 'waveform'
     backgroundColor: '#636366'
     url: 'https://oauth2-open.qianwen.com/gateway/oauth/banned'
-    argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
+    argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ThinkingLevel":${args.ThinkingLevel|json},"WebSearch":${args.WebSearch|json},"DoubaoModel":${args.DoubaoModel|json},"DoubaoWorkMode":${args.DoubaoWorkMode|json},"DoubaoWorkModel":${args.DoubaoWorkModel|json},"LocalMemory":${args.LocalMemory|json},"ImageProvider":${args.ImageProvider|json},"ImageEditURL":${args.ImageEditURL|json},"ImageModel":${args.ImageModel|json},"ImageThinkingLevel":${args.ImageThinkingLevel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"ImageProtocol":${args.ImageProtocol|json},"ImageWait":${args.ImageWait|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
 
 script-providers:
   SiriLLM.request:

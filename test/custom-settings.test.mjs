@@ -392,3 +392,9 @@ test("所有接口的响应里都不会出现自定义服务商的密钥", async
 	assert.ok(text.length > 1000);
 	assert.ok(!text.includes("TOP-SECRET"), "响应里出现了密钥");
 });
+
+test("自定义绘图：改图授权匹配完整地址，切换同域路径不继承", () => {
+	const args = { ImageProvider: `custom:${ID}`, ImageModel: "img", ImageEditURL: "https://r.test/v1/", ...draft() };
+	assert.equal(resolveImageConfig(args).openAIEdit, true);
+	assert.ok(!resolveImageConfig({ ...args, ...draft({ URL: "https://r.test/other" }) }).openAIEdit);
+});

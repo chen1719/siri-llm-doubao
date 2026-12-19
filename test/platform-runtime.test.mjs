@@ -351,3 +351,24 @@ test("画图成功后图片放得进 Loon / Stash / Shadowrocket 的存储（超
 		}
 	}
 });
+
+test("Stash：打包后的 Siri 绘图脚本忽略覆写参数或旧面板设置残留的 ImageThinkingLevel", async t => {
+	const png = fakePng(64, 64);
+	const up = await startFakeProvider({
+		chat: () => ({ body: toolCall({ prompt: "a cat", caption: "一只猫" }) }),
+		image: req => ("reasoning_effort" in req.body ? { status: 400, body: { error: { message: "unsupported reasoning_effort" } } } : { body: { data: [{ b64_json: bytesToBase64(png) }] } }),
+	});
+	t.after(() => up.close());
+	const stash = createStash();
+	const values = { ...relaySettings(up), ImageProvider: "relay", ImageModel: "gpt-image-2.6-flare", ImageThinkingLevel: "low" };
+	const body = JSON.stringify(siriBody([{ type: "text", text: "画一只猫" }]));
+	for (const source of ["覆写参数", "旧面板设置"]) {
+		if (source === "旧面板设置") saveSettings(stash, { ImageThinkingLevel: "low" });
+		const argument = stashArgument({ ...values, ...(source === "旧面板设置" && { ImageThinkingLevel: "" }) });
+		const out = await run(stash, "SiriLLM.request.js", { argument, body });
+		assert.equal(joinDeltas(parseFrames(out.response.body)).json.content, "一只猫", source);
+	}
+	const requests = up.requests.filter(req => req.url.endsWith("/images/generations"));
+	assert.equal(requests.length, 2);
+	for (const req of requests) assert.deepEqual(req.body, { model: "gpt-image-2.6-flare", prompt: "a cat", output_format: "jpeg" });
+});

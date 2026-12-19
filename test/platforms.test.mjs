@@ -60,7 +60,7 @@ test("Loon：元信息的顺序和写法同用户的 .lpx（#!key=value，等号
 	assert.ok(header.includes(`#!icon=${ICON}`));
 	assert.ok(header.includes("#!name=Siri 大模型（豆包版）"));
 	assert.ok(header.includes("#!author=baby"));
-	assert.ok(header.includes("#!system=iOS,macOS"));
+	assert.ok(header.includes("#!system=iOS,iPadOS,macOS"));
 	assert.ok(header.includes("#!loon_version=3.5.1(978)"));
 	assert.ok(header.includes("#!date=2026-11-05 03:12:00"));
 	assert.deepEqual(lines(files.Loon).filter(line => /^\[.*\]$/.test(line)), ["[Argument]", "[Script]", "[MitM]"]);
@@ -92,7 +92,7 @@ test("Loon [Argument]：每个参数一行、顺序和参数表一致；输入�
 	}
 	assert.deepEqual(
 		declared.filter(item => item.select).map(item => item.name),
-		["Provider", "RelayFormat", "WebSearch", "DoubaoModel", "DoubaoWorkMode", "LocalMemory", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "LogLevel"],
+		["Provider", "RelayFormat", "WebSearch", "DoubaoModel", "DoubaoWorkMode", "LocalMemory", "ImageProtocol", "ImageWait", "EnableChat", "EnableCompose", "EnableVision", "EnableAccount", "LogLevel"],
 	);
 	assert.ok(!/(?:^|\n)\w+ = (?:switch|number)/.test(files.Loon), "开关用 1 / 0 的下拉，值保持文字，和 Surge 一致");
 });
